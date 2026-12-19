@@ -20,9 +20,25 @@ professional for building, electrical, fire-safety, or accessibility decisions.
 """
 
 
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
 OLLAMA_REQUEST_TIMEOUT_SECONDS = 60
+
+
+def get_ollama_setting(name: str, default: str) -> str:
+    """Read an Ollama setting from Streamlit secrets or environment variables."""
+    try:
+        import streamlit as st
+
+        secret_value = st.secrets.get(name)
+        if secret_value:
+            return str(secret_value)
+    except Exception:
+        pass
+
+    return os.getenv(name, default)
+
+
+OLLAMA_URL = get_ollama_setting("OLLAMA_URL", "http://127.0.0.1:11434")
+OLLAMA_MODEL = get_ollama_setting("OLLAMA_MODEL", "llama3.2")
 
 
 def build_home_context(home: Home, furniture: list) -> str:
