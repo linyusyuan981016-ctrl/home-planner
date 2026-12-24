@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Stage,
   Layer,
@@ -14,6 +14,26 @@ import {
 } from "streamlit-component-lib";
 
 import DefaultIcon, { FURNITURE_ICON_TINTS } from "./defaultIcons.jsx";
+
+
+function getInitialCanvasSize() {
+  const rootWidth = document.getElementById("root")?.clientWidth;
+  let height = 640;
+  let topPadding = 32;
+
+  try {
+    const frameTop = window.frameElement?.getBoundingClientRect().top ?? 0;
+    height = Math.max(1, Math.floor(window.parent.innerHeight - frameTop - 16));
+    topPadding = Math.max(32, Math.ceil(40 - frameTop));
+  } catch {
+  }
+
+  return {
+    width: Math.max(1, rootWidth || window.innerWidth - 16),
+    height,
+    topPadding,
+  };
+}
 
 
 function App(props) {
@@ -46,11 +66,14 @@ function App(props) {
     Bathroom: "#cfe8f7",
     Other: "#eef2f7",
   };
-  const [canvasWidth, setCanvasWidth] = useState(() => Math.max(320, window.innerWidth));
-  const canvasHeight = 640;
-  const canvasPadding = 56;
-  const maxWidth = Math.max(240, canvasWidth - canvasPadding * 2);
-  const maxHeight = canvasHeight - canvasPadding * 2;
+  const canvasRef = useRef(null);
+  const [initialCanvasSize] = useState(getInitialCanvasSize);
+  const [canvasWidth, setCanvasWidth] = useState(initialCanvasSize.width);
+  const [canvasHeight, setCanvasHeight] = useState(initialCanvasSize.height);
+  const [canvasTopPadding, setCanvasTopPadding] = useState(initialCanvasSize.topPadding);
+  const canvasPadding = Math.min(56, canvasWidth * 0.1);
+  const maxWidth = Math.max(1, canvasWidth - canvasPadding * 2);
+  const maxHeight = Math.max(1, canvasHeight - canvasTopPadding - 32);
   const [planRooms, setPlanRooms] = useState(rooms);
   const minRoomX = Math.min(...planRooms.map((room) => Number(room.x)));
   const minRoomY = Math.min(...planRooms.map((room) => Number(room.y)));
@@ -61,10 +84,12 @@ function App(props) {
 
   const scaleX = maxWidth / planWidth;
   const scaleY = maxHeight / planLength;
-  const scale = Math.min(scaleX, scaleY);
+  const scale = Math.min(scaleX, scaleY) * 0.8;
 
   const planX = (canvasWidth - planWidth * scale) / 2 - minRoomX * scale;
-  const planY = (canvasHeight - planLength * scale) / 2 - minRoomY * scale;
+  const planY = canvasTopPadding
+    + (maxHeight - planLength * scale) / 2
+    - minRoomY * scale;
   const roomX = planX;
   const roomY = planY;
   const storageKey = `home-planner-furniture-${roomId}`;
@@ -88,19 +113,61 @@ function App(props) {
   }, [roomsJson]);
 
   useEffect(() => {
-    function updateCanvasWidth() {
-      setCanvasWidth(Math.max(320, window.innerWidth));
-    }
+    const container = canvasRef.current;
+    if (!container) return undefined;
 
-    window.addEventListener("resize", updateCanvasWidth);
-    return () => window.removeEventListener("resize", updateCanvasWidth);
+    const updateCanvasSize = (containerWidth = container.clientWidth) => {
+      setCanvasWidth(Math.max(1, Math.floor(containerWidth)));
+      try {
+        const frameTop = window.frameElement?.getBoundingClientRect().top ?? 0;
+        const availableHeight = window.parent.innerHeight - frameTop - 16;
+        setCanvasHeight(Math.max(1, Math.floor(availableHeight)));
+        setCanvasTopPadding(Math.max(32, Math.ceil(40 - frameTop)));
+      } catch {
+        setCanvasHeight(640);
+        setCanvasTopPadding(32);
+      }
+    };
+    const parentWindow = window.parent;
+    let pendingMeasurement = 0;
+    const scheduleCanvasMeasurement = () => {
+      window.cancelAnimationFrame(pendingMeasurement);
+      pendingMeasurement = window.requestAnimationFrame(() => updateCanvasSize());
+    };
+    const resizeObserver = new ResizeObserver(scheduleCanvasMeasurement);
+    const mutationObserver = new MutationObserver(scheduleCanvasMeasurement);
+    const frame = window.frameElement;
+    const layoutRoot = frame?.ownerDocument.querySelector(
+      '[data-testid="stMainBlockContainer"]',
+    );
+    resizeObserver.observe(container);
+    if (layoutRoot) {
+      resizeObserver.observe(layoutRoot);
+      mutationObserver.observe(layoutRoot, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    }
+    parentWindow.addEventListener("resize", scheduleCanvasMeasurement);
+    window.addEventListener("resize", scheduleCanvasMeasurement);
+    parentWindow.addEventListener("scroll", scheduleCanvasMeasurement, { passive: true });
+    pendingMeasurement = window.requestAnimationFrame(() => updateCanvasSize());
+    return () => {
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
+      parentWindow.removeEventListener("resize", scheduleCanvasMeasurement);
+      window.removeEventListener("resize", scheduleCanvasMeasurement);
+      parentWindow.removeEventListener("scroll", scheduleCanvasMeasurement);
+      window.cancelAnimationFrame(pendingMeasurement);
+    };
   }, []);
 
 
   // Tell Streamlit how tall the component should be.
   useEffect(() => {
     Streamlit.setFrameHeight(canvasHeight);
-  }, []);
+  }, [canvasHeight]);
 
 
   function handleDragEnd(itemId, e) {
@@ -286,6 +353,7 @@ function App(props) {
 
 
   return (
+    <div ref={canvasRef} style={{ width: "100%", height: canvasHeight }}>
     <Stage
       width={canvasWidth}
       height={canvasHeight}
@@ -618,6 +686,7 @@ function App(props) {
 
       </Layer>
     </Stage>
+    </div>
   );
 }
 
